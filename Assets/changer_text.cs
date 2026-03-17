@@ -5,54 +5,119 @@ using UnityEngine.UI;
 using System.IO;
 using System;
 using System.Threading;
+using System.Text;
+using Valve.VR;
 
 public class changer_text : MonoBehaviour
 {
-    public UnityEngine.UI.Text dis; // 定義一個公共變數，用於引用UI Text元件
-    public GameObject Tracker; // 定義一個公共變數，用於引用要追蹤的GameObject
-    private Vector3 initialPosition; // 用於存儲Tracker的初始位置
-    private Vector3 currentPosition; // 用於存儲Tracker的當前位置
-    private Vector3 initialDistance; // 用於存儲初始位置和當前位置的距離差
-    private Quaternion initialRotation; // 用於存儲 Tracker 的初始旋轉
-    private Quaternion currentRotation; // 用於存儲 Tracker 的當前旋轉
-    private float startTime; // 用於存儲開始時間
-    private string filePath; // 文件路徑
-    int i = 0; // 用於確保初始位置只被設置一次
+    public UnityEngine.UI.Text dis;
+    public GameObject Tracker;
+    //public UnityEngine.UI.Button resetButton; // 新增這一行
+    private Vector3 initialPosition;
+    private Vector3 currentPosition;
+    private Vector3 initialDistance;
+    private Quaternion initialRotation;
+    private Quaternion currentRotation;
+    private float startTime;
+    private string filePath;
 
-    private int frameCount = 0; // 用於計算幀數
-    private float lastTime = 0f; // 用於計算取樣率的上一次時間
-    private float samplingRate = 0f; // 取樣率
-    private float targetSamplingRate = 100f; // 目標取樣率，例如 100Hz
+    private int frameCount = 0;
+    private float lastTime = 0f;
+    private float samplingRate = 0f;
 
     private Queue<string> dataQueue = new Queue<string>();
     private Thread writeThread;
     private bool isRunning = true;
 
+    private StringBuilder stringBuilder = new StringBuilder();
+    private SteamVR_TrackedObject trackedObject;
+
     void Start()
     {
-        // 當腳本啟動時設置開始時間
         startTime = Time.time;
         lastTime = startTime;
 
-        // 生成帶有時間戳記的檔案名稱
         string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-        string fileName = $"tracking_data_{timestamp}.csv";
-        filePath = Path.Combine(Application.dataPath, "data", fileName);
-        // 寫入CSV檔案標頭
-        WriteToCSV("Time, X axis (unit meter), Y axis (unit meter), Z axis (unit meter), Quaternion X, Quaternion Y, Quaternion Z, Quaternion W, Euler X, Euler Y, Euler Z, Sampling Rate");
+        string fileName = $"tracking_data_1_{timestamp}.csv";
+        filePath = Path.Combine(UnityEngine.Application.dataPath, "data", fileName);
 
-        Application.targetFrameRate = -1; // 解除幀率限制
-        QualitySettings.vSyncCount = 0; // 關閉垂直同步
-        Time.fixedDeltaTime = 0.001f; // 設置固定更新間隔為1ms（1000Hz）
-
-        if (Tracker != null)
+        trackedObject = Tracker.GetComponent<SteamVR_TrackedObject>();
+        if (trackedObject == null)
         {
-            initialPosition = Tracker.transform.position;
+            Debug.LogError("No SteamVR_TrackedObject found on Tracker!");
+            return;
         }
 
-        // 啟動寫入線程
+        // 等待 SteamVR 完全初始化並獲得有效數據
+        StartCoroutine(WaitForValidPose());
+
+        // 使用世界座標
+        initialPosition = Tracker.transform.position;
+        initialRotation = Tracker.transform.rotation;
+
+        // 重要：確保這些值被正確設定
+        Debug.Log($"Initial Position: {initialPosition}");
+        Debug.Log($"Initial Rotation: {initialRotation}");
+
+        //// 設定按鈕點擊事件
+        //if (resetButton != null)
+        //{
+        //    resetButton.onClick.AddListener(ResetInitialPosition);
+        //}
+        //else
+        //{
+        //    Debug.LogError("Reset Button not assigned!");
+        //}
+
+        // 添加更多除錯資訊
+        StartCoroutine(LogTrackerStatus());
+
         writeThread = new Thread(WriteThread);
         writeThread.Start();
+
+        string dataPath = Path.Combine(UnityEngine.Application.dataPath, "data");
+        if (!Directory.Exists(dataPath))
+        {
+            Directory.CreateDirectory(dataPath);
+        }
+
+        WriteToCSV("Time,X axis (m),Y axis (m),Z axis (m),Quaternion X,Quaternion Y,Quaternion Z,Quaternion W,Euler X,Euler Y,Euler Z,Sampling Rate");
+
+        StartCoroutine(UpdateUI());
+    }
+
+    IEnumerator LogTrackerStatus()
+    {
+        while (true)
+        {
+            if (Tracker != null && trackedObject != null)
+            {
+                Debug.Log($"Tracker Status:\n" +
+                         $"Is Valid: {trackedObject.isValid}\n" +
+                         $"Position: {Tracker.transform.position}\n" +
+                         $"Initial Position: {initialPosition}\n" +
+                         $"Distance: {initialDistance}");
+            }
+            yield return new WaitForSeconds(5f); // 每 5 秒記錄一次
+        }
+    }
+
+    IEnumerator WaitForValidPose()
+    {
+        // 等待追蹤器獲得有效姿態
+        while (!trackedObject.isValid)
+        {
+            yield return new WaitForSeconds(0.1f);
+        }
+
+        // 獲得初始位置
+        initialPosition = Tracker.transform.localPosition;
+        initialRotation = Tracker.transform.localRotation;
+        currentPosition = initialPosition;
+        currentRotation = initialRotation;
+        initialDistance = Vector3.zero;
+
+        Debug.Log($"Initial position set to: {initialPosition}");
     }
 
     void OnDestroy()
@@ -63,36 +128,79 @@ public class changer_text : MonoBehaviour
 
     void Update()
     {
-        UpdateTracking();
+        if (Tracker == null || !trackedObject.isValid)
+        {
+            return;
+        }
+
+        // 使用世界座標
+        currentPosition = Tracker.transform.position;
+        currentRotation = Tracker.transform.rotation;
+
+        // 計算相對位移
+        initialDistance = currentPosition - initialPosition;
+
+        float currentTime = Time.time;
+        frameCount++;
+        if (currentTime - lastTime >= 0.5f)
+        {
+            samplingRate = frameCount / (currentTime - lastTime);
+            frameCount = 0;
+            lastTime = currentTime;
+        }
+
+        if (frameCount % 3 == 0) // 降低記錄頻率
+        {
+            UpdateTracking();
+        }
+    }
+
+    public void ResetInitialPosition()
+    {
+        initialPosition = Tracker.transform.position;
+        initialRotation = Tracker.transform.rotation;
+        initialDistance = Vector3.zero;
+        Debug.Log("Position Reset");
     }
 
     void UpdateTracking()
     {
-        if (Tracker != null && initialPosition != null)
+        float elapsedTime = Time.time - startTime;
+        Vector3 eulerRotation = currentRotation.eulerAngles;
+
+        stringBuilder.Clear();
+        stringBuilder.AppendFormat("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11}",
+            elapsedTime, initialDistance.x, initialDistance.y, initialDistance.z,
+            currentRotation.x, currentRotation.y, currentRotation.z, currentRotation.w,
+            eulerRotation.x, eulerRotation.y, eulerRotation.z, samplingRate);
+
+        lock (dataQueue)
         {
-            currentPosition = Tracker.transform.position;
-            currentRotation = Tracker.transform.rotation;
-            initialDistance = currentPosition - initialPosition;
-            float elapsedTime = Time.time - startTime;
-            float distance = Vector3.Distance(initialPosition, currentPosition);
-            Vector3 eulerRotation = currentRotation.eulerAngles;
+            dataQueue.Enqueue(stringBuilder.ToString());
+        }
+    }
 
-            frameCount++;
-            if (Time.time - lastTime >= 1f)
+    IEnumerator UpdateUI()
+    {
+        while (true)
+        {
+            if (Tracker != null && trackedObject.isValid)
             {
-                samplingRate = frameCount / (Time.time - lastTime);
-                frameCount = 0;
-                lastTime = Time.time;
-            }
+                float distance = Vector3.Distance(Vector3.zero, initialDistance);
+                stringBuilder.Clear();
+                stringBuilder.AppendFormat("直線距離: {0:F3}\n", distance);
+                stringBuilder.AppendFormat("X axis (m): {0:F3}\n", initialDistance.x);
+                stringBuilder.AppendFormat("Y axis (m): {0:F3}\n", initialDistance.y);
+                stringBuilder.AppendFormat("Z axis (m): {0:F3}\n", initialDistance.z);
+                stringBuilder.AppendFormat("Quaternion: ({0:F3}, {1:F3}, {2:F3}, {3:F3})\n",
+                    currentRotation.x, currentRotation.y, currentRotation.z, currentRotation.w);
+                stringBuilder.AppendFormat("Euler: ({0:F3}, {1:F3}, {2:F3})\n",
+                    currentRotation.eulerAngles.x, currentRotation.eulerAngles.y, currentRotation.eulerAngles.z);
+                stringBuilder.AppendFormat("取樣率: {0:F2} Hz", samplingRate);
 
-            string setText = $"直線距離: {distance:F3}\nX axis (unit meter): {initialDistance.x:F3}\nY axis (unit meter): {initialDistance.y:F3}\nZ axis (unit meter): {initialDistance.z:F3}\nQuaternion X: {currentRotation.x:F3}\nQuaternion Y: {currentRotation.y:F3}\nQuaternion Z: {currentRotation.z:F3}\nQuaternion W: {currentRotation.w:F3}\nEuler X: {eulerRotation.x:F3}\nEuler Y: {eulerRotation.y:F3}\nEuler Z: {eulerRotation.z:F3}\n取樣率: {samplingRate:F2} Hz";
-            dis.text = setText;
-
-            string csvData = $"{elapsedTime},{initialDistance.x},{initialDistance.y},{initialDistance.z},{currentRotation.x},{currentRotation.y},{currentRotation.z},{currentRotation.w},{eulerRotation.x},{eulerRotation.y},{eulerRotation.z},{samplingRate}";
-            lock (dataQueue)
-            {
-                dataQueue.Enqueue(csvData);
+                dis.text = stringBuilder.ToString();
             }
+            yield return new WaitForSeconds(0.1f);
         }
     }
 
@@ -118,6 +226,13 @@ public class changer_text : MonoBehaviour
 
     void WriteToCSV(string data)
     {
-        File.AppendAllText(filePath, data + "\n");
+        try
+        {
+            File.AppendAllText(filePath, data + "\n");
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"Error writing to CSV: {e.Message}");
+        }
     }
 }

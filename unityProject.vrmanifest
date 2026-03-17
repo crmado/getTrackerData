@@ -5,7 +5,7 @@
       "app_key": "application.generated.unity.test.exe",
       "launch_type": "url",
       "url": "steam://launch/",
-      "action_manifest_path": "C:\\Users\\User\\Desktop\\大學\\聯合大學112-2\\HTC-VIVE-學長\\test\\Assets\\StreamingAssets\\SteamVR\\actions.json",
+      "action_manifest_path": "C:\\Users\\crmado\\Desktop\\code\\unity\\getTrackerData\\Assets\\StreamingAssets\\SteamVR\\actions.json",
       "strings": {
         "en_us": {
           "name": "test [Testing]"

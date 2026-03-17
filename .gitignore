@@ -1,0 +1,10 @@
+/Assets/data
+/Library
+/Logs
+/.vs
+/.vscode
+/Temp
+/obj
+*.csproj
+*.sln
+*.user
